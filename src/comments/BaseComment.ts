@@ -533,21 +533,27 @@ class BaseComment implements IComment {
     this._timeoutIds.add(timeout);
   }
 
+  /**
+   * キャッシュエントリの有効期限タイマーを設定する
+   * このタイマーはキャッシュエントリが所有する (キャッシュヒット時の更新・LRU退避・
+   * ImageCacheContext.reset() で clearTimeout される)。別のコメントから
+   * clearTimeout されるため、コメント側の _timeoutIds には登録しない
+   * (登録すると発火しない ID が作成元コメントに蓄積し続ける)。
+   * クロージャがコメントインスタンスを保持しないよう imageCache のみを捕捉する。
+   */
   private _setCacheImageExpiryTimeout(
     key: string,
     image: IRenderer,
     lifetime: number,
   ): number {
-    const timeout = window.setTimeout(() => {
-      this._timeoutIds.delete(timeout);
-      if (this.ctx.imageCache.get(key)?.image === image) {
+    const { imageCache } = this.ctx;
+    return window.setTimeout(() => {
+      if (imageCache.get(key)?.image === image) {
         destroyTextImage(image);
-        this.ctx.imageCache.delete(key);
-        imageCacheEntries.get(this.ctx.imageCache)?.delete(key);
+        imageCache.delete(key);
+        imageCacheEntries.get(imageCache)?.delete(key);
       }
     }, lifetime);
-    this._timeoutIds.add(timeout);
-    return timeout;
   }
 
   public destroy(): void {

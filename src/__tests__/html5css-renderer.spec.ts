@@ -1076,3 +1076,84 @@ test("HTML5CSSRenderer hides source canvases after clearRect and flush", async (
   expect(result.visibleBefore).toBe(true);
   expect(result.visibleAfter).toBe(false);
 });
+
+test("HTML5CSSRenderer reuses duplicate clone canvases and refreshes their pixels", async ({
+  page,
+}) => {
+  await loadBundle(page);
+
+  const result = await page.evaluate(() => {
+    const global = window as typeof window & {
+      NiconiComments: typeof import("@/main").default;
+    };
+    const root = document.createElement("div");
+    root.dataset.width = "200";
+    root.dataset.height = "100";
+    document.body.appendChild(root);
+    const renderer =
+      new global.NiconiComments.internal.renderer.HTML5CSSRenderer(root);
+    const layer = root.querySelector<HTMLElement>("div");
+    if (!layer) throw new Error("missing renderer layer");
+    const image = renderer.getCanvas();
+    const clonesOf = () =>
+      Array.from(layer.children).filter(
+        (child): child is HTMLCanvasElement =>
+          child instanceof HTMLCanvasElement && child !== image.canvas,
+      );
+    const alphaAt = (canvas: HTMLCanvasElement, x: number, y: number) =>
+      canvas.getContext("2d")?.getImageData(x, y, 1, 1).data[3];
+    const drawFrame = () => {
+      renderer.clearRect(0, 0, 200, 100);
+      renderer.drawImage(image, 0, 0);
+      renderer.drawImage(image, 20, 0);
+      renderer.flush();
+    };
+
+    image.setSize(10, 10);
+    image.setFillStyle("#ff0000");
+    image.fillRect(0, 0, 10, 10);
+    drawFrame();
+    const firstClones = clonesOf().filter((c) => c.width === 10);
+    const firstAlpha = firstClones.map((c) => alphaAt(c, 5, 5));
+
+    // Same size, now fully transparent: the old pixels must be replaced.
+    image.clearRect(0, 0, 10, 10);
+    drawFrame();
+    const secondClones = clonesOf();
+    const sameClone = firstClones.every((c) => secondClones.includes(c));
+    const secondAlpha = secondClones.map((c) => alphaAt(c, 5, 5));
+
+    // Different size: dimensions must follow the source.
+    image.setSize(20, 8);
+    image.setFillStyle("#00ff00");
+    image.fillRect(0, 0, 20, 8);
+    drawFrame();
+    const thirdClones = clonesOf();
+    const sameCloneAfterResize = firstClones.every((c) =>
+      thirdClones.includes(c),
+    );
+    const thirdSizes = thirdClones.map((c) => [c.width, c.height]);
+    const thirdAlpha = thirdClones.map((c) => alphaAt(c, 15, 4));
+
+    image.destroy();
+    renderer.destroy();
+    root.remove();
+    return {
+      firstCount: firstClones.length,
+      firstAlpha,
+      sameClone,
+      secondAlpha,
+      sameCloneAfterResize,
+      thirdSizes,
+      thirdAlpha,
+    };
+  });
+
+  expect(result.firstCount).toBe(1);
+  expect(result.firstAlpha).toEqual([255]);
+  expect(result.sameClone).toBe(true);
+  expect(result.secondAlpha).toEqual([0]);
+  expect(result.sameCloneAfterResize).toBe(true);
+  expect(result.thirdSizes).toEqual([[20, 8]]);
+  expect(result.thirdAlpha).toEqual([255]);
+});

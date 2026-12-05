@@ -136,12 +136,10 @@ test("WebGL2Renderer can be re-created on the same canvas after destroy", async 
     document.body.appendChild(output);
 
     try {
-      let first: InstanceType<typeof WebGL2Renderer>;
-      try {
-        first = new WebGL2Renderer(output);
-      } catch {
+      if (!output.getContext("webgl2")) {
         return { supported: false };
       }
+      const first = new WebGL2Renderer(output);
       first.destroy();
       try {
         const second = new WebGL2Renderer(output);

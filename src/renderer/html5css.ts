@@ -600,9 +600,26 @@ class HTML5CSSRenderer implements IRenderer {
     } else if (this.activeCanvasSet.has(source)) {
       const cloneBytes = this.getCanvasByteSize(source);
       if (!this.reserveDuplicateClone(source, cloneBytes)) return;
-      element = this.root.ownerDocument.createElement("canvas");
-      element.width = source.width;
-      element.height = source.height;
+      // Reuse a clone left over from the previous frame (still in
+      // prevCanvasSet, not yet claimed this frame) instead of allocating a
+      // new canvas every frame. Pixels are always re-copied because the
+      // source may have been redrawn in place.
+      let reused: HTMLCanvasElement | undefined;
+      const existing = this.cloneMap.get(source);
+      if (existing) {
+        for (const clone of existing) {
+          if (
+            this.prevCanvasSet.has(clone) &&
+            !this.activeCanvasSet.has(clone)
+          ) {
+            reused = clone;
+            break;
+          }
+        }
+      }
+      element = reused ?? this.root.ownerDocument.createElement("canvas");
+      if (element.width !== source.width) element.width = source.width;
+      if (element.height !== source.height) element.height = source.height;
       const ctx = element.getContext("2d");
       if (!ctx) {
         this.releaseDuplicateClone(source, cloneBytes);
@@ -611,14 +628,17 @@ class HTML5CSSRenderer implements IRenderer {
         );
         return;
       }
+      ctx.clearRect(0, 0, element.width, element.height);
       ctx.drawImage(source, 0, 0);
-      let clones = this.cloneMap.get(source);
-      if (!clones) {
-        clones = new Set();
-        this.cloneMap.set(source, clones);
+      if (!reused) {
+        let clones = this.cloneMap.get(source);
+        if (!clones) {
+          clones = new Set();
+          this.cloneMap.set(source, clones);
+        }
+        clones.add(element);
+        this.cloneSourceMap.set(element, source);
       }
-      clones.add(element);
-      this.cloneSourceMap.set(element, source);
     } else {
       element = source;
     }

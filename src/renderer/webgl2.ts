@@ -1043,7 +1043,8 @@ class WebGL2Renderer implements IRenderer {
       "webglcontextrestored",
       this._onContextRestored,
     );
-    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    // Do not call loseContext(): a lost context is permanent for the canvas
+    // and would prevent re-creating a renderer on the same element.
   }
 }
 

@@ -76,6 +76,11 @@ class HTML5CSSRenderer implements IRenderer {
     HTMLCanvasElement,
     HTMLCanvasElement
   >();
+  // Per-frame iterators over cloneMap sets used to find reusable clones.
+  private readonly cloneReuseCursors = new Map<
+    HTMLCanvasElement,
+    IterableIterator<HTMLCanvasElement>
+  >();
   private duplicateCloneBudgetMap = new Map<
     HTMLCanvasElement,
     DuplicateCloneBudget
@@ -604,10 +609,20 @@ class HTML5CSSRenderer implements IRenderer {
       // prevCanvasSet, not yet claimed this frame) instead of allocating a
       // new canvas every frame. Pixels are always re-copied because the
       // source may have been redrawn in place.
+      // A per-source iterator advances monotonically within a frame so each
+      // existing clone is examined at most once per frame.
       let reused: HTMLCanvasElement | undefined;
-      const existing = this.cloneMap.get(source);
-      if (existing) {
-        for (const clone of existing) {
+      let cursor = this.cloneReuseCursors.get(source);
+      if (!cursor) {
+        const existing = this.cloneMap.get(source);
+        if (existing) {
+          cursor = existing.values();
+          this.cloneReuseCursors.set(source, cursor);
+        }
+      }
+      if (cursor) {
+        for (let r = cursor.next(); !r.done; r = cursor.next()) {
+          const clone = r.value;
           if (
             this.prevCanvasSet.has(clone) &&
             !this.activeCanvasSet.has(clone)
@@ -715,6 +730,7 @@ class HTML5CSSRenderer implements IRenderer {
         clone.remove();
       }
       this.cloneMap.delete(source);
+      this.cloneReuseCursors.delete(source);
     }
     this.prevCanvasSet.delete(source);
     this.activeCanvasSet.delete(source);
@@ -1043,6 +1059,7 @@ class HTML5CSSRenderer implements IRenderer {
 
   private resetDuplicateCloneAccounting(): void {
     this.duplicateCloneBudgetMap.clear();
+    this.cloneReuseCursors.clear();
     this.externalCanvasCopyFrameBudget = {
       bytes: 0,
       count: 0,

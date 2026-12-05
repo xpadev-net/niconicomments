@@ -639,8 +639,8 @@ describe("HTML5 comment resource bounds", () => {
     class PaddedImageRenderer extends RecordingRenderer {
       override getCanvas() {
         const image = new RecordingRenderer();
-        // 見かけ 4088x4088 でも padding 4 を含めると 4096x4096
-        image.getSize = () => ({ width: 4088, height: 4088 });
+        // 見かけ 3660x3660 は5枚で上限未満だが、padding 4 を含む 3668x3668 は5枚で上限超過
+        image.getSize = () => ({ width: 3660, height: 3660 });
         (
           image as unknown as { getImagePadding: () => number }
         ).getImagePadding = () => 4;

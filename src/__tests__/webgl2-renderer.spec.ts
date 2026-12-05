@@ -118,3 +118,45 @@ test("WebGL2Renderer invalidates non-CanvasRenderer image sources", async ({
   expect(result.pixel?.[2]).toBeLessThan(50);
   expect(result.pixel?.[3]).toBe(255);
 });
+
+test("WebGL2Renderer can be re-created on the same canvas after destroy", async ({
+  page,
+}) => {
+  await loadBundle(page);
+
+  const result = await page.evaluate(() => {
+    const global = window as typeof window & {
+      NiconiComments: typeof import("@/main").default;
+    };
+    const { WebGL2Renderer } = global.NiconiComments.internal.renderer;
+
+    const output = document.createElement("canvas");
+    output.width = 2;
+    output.height = 2;
+    document.body.appendChild(output);
+
+    try {
+      if (!output.getContext("webgl2")) {
+        return { supported: false };
+      }
+      const first = new WebGL2Renderer(output);
+      first.destroy();
+      try {
+        const second = new WebGL2Renderer(output);
+        second.destroy();
+        return { supported: true, error: null };
+      } catch (e) {
+        return { supported: true, error: String(e) };
+      }
+    } finally {
+      output.remove();
+    }
+  });
+
+  if (!result.supported) {
+    test.skip(true, "WebGL2 not available in this environment");
+    return;
+  }
+
+  expect(result.error).toBeNull();
+});

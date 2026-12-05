@@ -32,7 +32,10 @@ const imageCacheEntries = new WeakMap<object, ImageCacheState>();
 
 const getImagePixels = (image: IRenderer) => {
   const { width, height } = image.getSize();
-  const pixels = width * height;
+  // getSize() は余白(padding)を含まないが、実際のバックング canvas は含む
+  const padding =
+    (image as { getImagePadding?: () => number }).getImagePadding?.() ?? 0;
+  const pixels = (width + padding * 2) * (height + padding * 2);
   return Number.isFinite(pixels) && pixels > 0 ? pixels : 0;
 };
 
@@ -497,7 +500,10 @@ class BaseComment implements IComment {
       const entry = imageCache.get(entryKey);
       if (entry) {
         clearTimeout(entry.timeout);
-        destroyTextImage(entry.image);
+        // WebGL2 は drawImage() の元 canvas を flush() まで保持するため、
+        // 同一フレーム内で描画予定の画像を壊さないよう破棄を次タスクに遅らせる
+        const evicted = entry.image;
+        window.setTimeout(() => destroyTextImage(evicted), 0);
       }
       imageCache.delete(entryKey);
       removeCacheEntry(state, entryKey);

@@ -591,6 +591,38 @@ describe("HTML5 comment resource bounds", () => {
     expect(firstComment?.exposeCurrentImage()).toBeTruthy();
   });
 
+  test("evicts the oldest cached images when the pixel budget is exceeded", () => {
+    class LargeImageRenderer extends RecordingRenderer {
+      override getCanvas() {
+        const image = new RecordingRenderer();
+        image.getSize = () => ({ width: 4096, height: 4096 });
+        return image;
+      }
+    }
+    const ctx = createContext();
+    const keys: string[] = [];
+    const images: (RecordingRenderer | null)[] = [];
+    for (let i = 0; i < 6; i++) {
+      const comment = new TestHTML5Comment(
+        formattedComment(i + 1, `large ${i}`),
+        new LargeImageRenderer(),
+        i,
+        ctx,
+      );
+      keys.push(comment.exposeCacheKey());
+      images.push(comment.exposeTextImage() as RecordingRenderer | null);
+    }
+
+    // 4096x4096 (約16.7Mpx) x 6 は 64Mpx の予算(4枚分)を超えるため古いものから退避される
+    const cached = keys.filter((key) => ctx.imageCache.get(key));
+    expect(cached.length).toBeGreaterThan(0);
+    expect(cached.length).toBeLessThanOrEqual(4);
+    expect(ctx.imageCache.get(keys[5])).toBeDefined();
+    expect(ctx.imageCache.get(keys[0])).toBeUndefined();
+    expect(images[0]?.destroyed).toBe(true);
+    expect(images[5]?.destroyed).toBe(false);
+  });
+
   test("expires legacy cached images without requiring destroy", () => {
     const ctx = createContext();
     const renderer = new LegacyImageSourceRenderer();

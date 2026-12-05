@@ -628,7 +628,8 @@ class HTML5CSSRenderer implements IRenderer {
         );
         return;
       }
-      ctx.clearRect(0, 0, element.width, element.height);
+      // A fresh canvas is already blank; a reused one holds last frame's pixels.
+      if (reused) ctx.clearRect(0, 0, element.width, element.height);
       ctx.drawImage(source, 0, 0);
       if (!reused) {
         let clones = this.cloneMap.get(source);

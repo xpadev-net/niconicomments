@@ -24,7 +24,27 @@ const VISUALLY_BLANK_RE =
 const MAX_CACHE_KEY_CONTENT_LENGTH = 512;
 const MAX_CACHE_KEY_EDGE_LENGTH = 256;
 const MAX_IMAGE_CACHE_ENTRIES = 1024;
-const imageCacheEntries = new WeakMap<object, Set<string>>();
+// 画素量(幅×高さ)の上限。RGBA換算で約256MB。
+// 単一の画像がこれを超える場合でも、直前に追加した1件は保持する。
+const MAX_IMAGE_CACHE_PIXELS = 64 * 1024 * 1024;
+type ImageCacheState = { entries: Map<string, number>; pixels: number };
+const imageCacheEntries = new WeakMap<object, ImageCacheState>();
+
+const getImagePixels = (image: IRenderer) => {
+  const { width, height } = image.getSize();
+  // getSize() は余白(padding)を含まないが、実際のバックング canvas は含む
+  const padding =
+    (image as { getImagePadding?: () => number }).getImagePadding?.() ?? 0;
+  const pixels = (width + padding * 2) * (height + padding * 2);
+  return Number.isFinite(pixels) && pixels > 0 ? pixels : 0;
+};
+
+const removeCacheEntry = (state: ImageCacheState, key: string) => {
+  const pixels = state.entries.get(key);
+  if (pixels === undefined) return;
+  state.entries.delete(key);
+  state.pixels -= pixels;
+};
 const destroyedTextImages = new WeakSet<IRenderer>();
 
 const destroyTextImage = (image: IRenderer) => {
@@ -428,9 +448,11 @@ class BaseComment implements IComment {
     const { imageCache, config } = this.ctx;
     const cache = imageCache.get(key);
     if (cache) {
-      const entries = imageCacheEntries.get(imageCache);
-      if (entries?.delete(key)) {
-        entries.add(key);
+      const state = imageCacheEntries.get(imageCache);
+      const pixels = state?.entries.get(key);
+      if (state && pixels !== undefined) {
+        state.entries.delete(key);
+        state.entries.set(key, pixels);
       }
       this.image = cache.image;
       this._setCommentImageClearTimeout(
@@ -467,28 +489,42 @@ class BaseComment implements IComment {
     const key = this.cacheKey;
     const { imageCache, config } = this.ctx;
     const lifetime = this.comment.long * 10 + config.cacheAge;
-    let entries = imageCacheEntries.get(imageCache);
-    if (!entries) {
-      entries = new Set();
-      imageCacheEntries.set(imageCache, entries);
+    let state = imageCacheEntries.get(imageCache);
+    if (!state) {
+      state = { entries: new Map(), pixels: 0 };
+      imageCacheEntries.set(imageCache, state);
     }
     this.image = image;
+    const { entries } = state;
+    const evict = (entryKey: string) => {
+      const entry = imageCache.get(entryKey);
+      if (entry) {
+        clearTimeout(entry.timeout);
+        // WebGL2 は drawImage() の元 canvas を flush() まで保持するため、
+        // 同一フレーム内で描画予定の画像を壊さないよう破棄を次タスクに遅らせる
+        const evicted = entry.image;
+        window.setTimeout(() => destroyTextImage(evicted), 0);
+      }
+      imageCache.delete(entryKey);
+      removeCacheEntry(state, entryKey);
+    };
     if (!entries.has(key) && entries.size >= MAX_IMAGE_CACHE_ENTRIES) {
-      for (const entryKey of entries) {
-        if (!imageCache.get(entryKey)) entries.delete(entryKey);
+      for (const entryKey of [...entries.keys()]) {
+        if (!imageCache.get(entryKey)) removeCacheEntry(state, entryKey);
       }
     }
     if (!entries.has(key) && entries.size >= MAX_IMAGE_CACHE_ENTRIES) {
       const oldestKey = entries.keys().next().value;
-      if (oldestKey !== undefined) {
-        const oldest = imageCache.get(oldestKey);
-        if (oldest) {
-          clearTimeout(oldest.timeout);
-          destroyTextImage(oldest.image);
-        }
-        imageCache.delete(oldestKey);
-        entries.delete(oldestKey);
-      }
+      if (oldestKey !== undefined) evict(oldestKey);
+    }
+    // 同一キーの置き換え時は旧エントリの画素量を差し引く
+    removeCacheEntry(state, key);
+    const pixels = getImagePixels(image);
+    // 画素量の予算を超える間、古い順に追い出す
+    while (state.pixels + pixels > MAX_IMAGE_CACHE_PIXELS && entries.size > 0) {
+      const oldestKey = entries.keys().next().value;
+      if (oldestKey === undefined) break;
+      evict(oldestKey);
     }
     this._setCommentImageClearTimeout(lifetime);
     const timeout = this._setCacheImageExpiryTimeout(key, image, lifetime);
@@ -496,8 +532,8 @@ class BaseComment implements IComment {
       timeout,
       image,
     });
-    entries.delete(key);
-    entries.add(key);
+    entries.set(key, pixels);
+    state.pixels += pixels;
   }
 
   protected canGenerateTextImage(): boolean {
@@ -551,7 +587,8 @@ class BaseComment implements IComment {
       if (imageCache.get(key)?.image === image) {
         destroyTextImage(image);
         imageCache.delete(key);
-        imageCacheEntries.get(imageCache)?.delete(key);
+        const state = imageCacheEntries.get(imageCache);
+        if (state) removeCacheEntry(state, key);
       }
     }, lifetime);
   }

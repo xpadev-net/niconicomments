@@ -277,6 +277,13 @@ const runWindowTimeout = (timeoutId: number) => {
   (callback as () => void)();
 };
 
+// 退避した画像の破棄は window.setTimeout(fn, 0) で遅延される
+const runDeferredDestroys = () => {
+  for (const [callback, delay] of vi.mocked(window.setTimeout).mock.calls) {
+    if (delay === 0) (callback as () => void)();
+  }
+};
+
 const expectLegacyImageWithoutDestroy = (images: IRenderer[]) => {
   expect(images).toHaveLength(1);
   const image = images[0];
@@ -583,12 +590,78 @@ describe("HTML5 comment resource bounds", () => {
     expect(cachedCount).toBeGreaterThan(0);
     expect(cachedCount).toBeLessThanOrEqual(1024);
     expect(cachedCount).toBeLessThan(cacheKeys.length);
+    // 破棄は同一フレームの描画後(次タスク)に行われる
+    expect(firstImage?.destroyed).toBe(false);
+    runDeferredDestroys();
     expect(firstImage?.destroyed).toBe(true);
 
     firstComment?.drawBodyForTest();
 
     expect(firstComment?.exposeCurrentImage()).not.toBe(firstImage);
     expect(firstComment?.exposeCurrentImage()).toBeTruthy();
+  });
+
+  test("evicts the oldest cached images when the pixel budget is exceeded", () => {
+    class LargeImageRenderer extends RecordingRenderer {
+      override getCanvas() {
+        const image = new RecordingRenderer();
+        image.getSize = () => ({ width: 4096, height: 4096 });
+        return image;
+      }
+    }
+    const ctx = createContext();
+    const keys: string[] = [];
+    const images: (RecordingRenderer | null)[] = [];
+    for (let i = 0; i < 6; i++) {
+      const comment = new TestHTML5Comment(
+        formattedComment(i + 1, `large ${i}`),
+        new LargeImageRenderer(),
+        i,
+        ctx,
+      );
+      keys.push(comment.exposeCacheKey());
+      images.push(comment.exposeTextImage() as RecordingRenderer | null);
+    }
+
+    // 4096x4096 (約16.7Mpx) x 6 は 64Mpx の予算(4枚分)を超えるため古いものから退避される
+    const cached = keys.filter((key) => ctx.imageCache.get(key));
+    expect(cached.length).toBeGreaterThan(0);
+    expect(cached.length).toBeLessThanOrEqual(4);
+    expect(ctx.imageCache.get(keys[5])).toBeDefined();
+    expect(ctx.imageCache.get(keys[0])).toBeUndefined();
+    expect(images[0]?.destroyed).toBe(false);
+    runDeferredDestroys();
+    expect(images[0]?.destroyed).toBe(true);
+    expect(images[5]?.destroyed).toBe(false);
+  });
+
+  test("counts image padding toward the pixel budget", () => {
+    class PaddedImageRenderer extends RecordingRenderer {
+      override getCanvas() {
+        const image = new RecordingRenderer();
+        // 見かけ 3660x3660 は5枚で上限未満だが、padding 4 を含む 3668x3668 は5枚で上限超過
+        image.getSize = () => ({ width: 3660, height: 3660 });
+        (
+          image as unknown as { getImagePadding: () => number }
+        ).getImagePadding = () => 4;
+        return image;
+      }
+    }
+    const ctx = createContext();
+    const keys: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const comment = new TestHTML5Comment(
+        formattedComment(i + 1, `padded ${i}`),
+        new PaddedImageRenderer(),
+        i,
+        ctx,
+      );
+      keys.push(comment.exposeCacheKey());
+      comment.exposeTextImage();
+    }
+    // padding なしなら 5 枚とも 64Mpx 未満に収まってしまう
+    expect(keys.filter((key) => ctx.imageCache.get(key)).length).toBe(4);
+    expect(ctx.imageCache.get(keys[0])).toBeUndefined();
   });
 
   test("expires legacy cached images without requiring destroy", () => {

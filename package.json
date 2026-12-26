@@ -64,7 +64,7 @@
     "pixelmatch": "^8.0.0",
     "pngjs": "^7.0.0",
     "rolldown": "^1.1.0",
-    "rolldown-plugin-dts": "^0.30.0",
+    "rolldown-plugin-dts": "^0.31.0",
     "tslib": "^2.8.1",
     "typescript": "^7.0.0",
     "valibot": "^1.4.1",
